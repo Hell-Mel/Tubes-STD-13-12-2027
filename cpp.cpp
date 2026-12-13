@@ -422,3 +422,4 @@ void tampilkanStatusParty(ListParty L_Party) {
         P = P->next;
     }
 }
+
