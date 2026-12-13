@@ -153,4 +153,137 @@ adrKarakter findKarakter(ListParty L_Party, string nama) {
     return NULL;
 }
 
+// =========================================================================
+// C. SUBPROGRAM UTAMA MEKANIK GAME (SIMPAN, EQUIP, GANTI, UPGRADE, ROLE)
+// =========================================================================
 
+// 1. Menyimpan item baru ke SLL Inventory
+void tambahItemKeInventory(ListInventory &L_Inv, int id, string nama, string tipe, int at, int df, int mg) {
+    if (findItemByID(L_Inv, id) != NULL) {
+        cout << "[Gagal] Item dengan ID " << id << " sudah ada di Inventory!" << endl;
+        return;
+    }
+    if (tipe != "Weapon" && tipe != "Armor") {
+        cout << "[Gagal] Tipe item harus 'Weapon' atau 'Armor'!" << endl;
+        return;
+    }
+    if (at < 0 || df < 0 || mg < 0) {
+    cout << "[Gagal] Bonus stat tidak boleh negatif!" << endl;
+    return;
+}
+    adrItem itemBaru = alokasiItem(id, nama, tipe, at, df, mg);
+    insertLastItem(L_Inv, itemBaru);
+    cout << "[Sukses] Item '" << nama << "' (" << tipe << ") berhasil disimpan ke Inventory!" << endl;
+}
+
+// 2. Menghapus item dari SLL Inventory (hanya jika tidak sedang dipakai)
+void hapusItemDariInventory(ListInventory &L_Inv, int id) {
+    adrItem target = findItemByID(L_Inv, id);
+    if (target == NULL) {
+        cout << "[Gagal] Item dengan ID " << id << " tidak ditemukan!" << endl;
+        return;
+    }
+    if (target->info.isEquipped) {
+        cout << "[Gagal] Item '" << target->info.namaItem << "' sedang dipakai! Lepas (unequip) dulu sebelum dibuang." << endl;
+        return;
+    }
+
+    string namaHapus = target->info.namaItem;
+    deleteItemByID(L_Inv, id);
+    cout << "[Sukses] Item '" << namaHapus << "' telah dibuang dari Inventory." << endl;
+}
+
+// 3. Menghitung ulang total stat karakter dari Child MLL dan menentukan Role aktif
+void updateStatDanRole(adrKarakter P) {
+    if (P == NULL) return;
+
+    P->info.totalAT = P->info.baseAT;
+    P->info.totalDF = P->info.baseDF;
+    P->info.totalMagic = P->info.baseMagic;
+
+    adrEquip Q = P->firstEquip;
+    while (Q != NULL) {
+        P->info.totalAT += Q->infoEquip.bonusAT;
+        P->info.totalDF += Q->infoEquip.bonusDF;
+        P->info.totalMagic += Q->infoEquip.bonusMagic;
+        Q = Q->next;
+    }
+
+    // Aturan penentuan Role/Title dinamis berdasarkan stat tertinggi
+    int tertinggi = 0;
+    P->info.activeRole = "Balanced Adventurer";
+
+    if (P->info.totalMagic > tertinggi) {
+        tertinggi = P->info.totalMagic;
+        P->info.activeRole = "Master Healer / Arcane Caster";
+    }
+    if (P->info.totalAT > tertinggi) {
+        tertinggi = P->info.totalAT;
+        P->info.activeRole = "Vanguard Striker";
+    }
+    if (P->info.totalDF > tertinggi) {
+        tertinggi = P->info.totalDF;
+        P->info.activeRole = "Iron Defender";
+    }
+}
+
+// 4. Memasang atau mengganti item pada karakter (menghubungkan SLL ke MLL)
+void equipItemKeKarakter(ListInventory &L_Inv, ListParty &L_Party, int idItem, string namaKarakter) {
+    adrItem itemTarget = findItemByID(L_Inv, idItem);
+    adrKarakter karTarget = findKarakter(L_Party, namaKarakter);
+
+    if (itemTarget == NULL) {
+        cout << "[Gagal] Item ID " << idItem << " tidak ditemukan di Inventory!" << endl;
+        return;
+    }
+    if (karTarget == NULL) {
+        cout << "[Gagal] Karakter '" << namaKarakter << "' tidak ditemukan!" << endl;
+        return;
+    }
+    if (itemTarget->info.isEquipped) {
+        cout << "[Gagal] Item '" << itemTarget->info.namaItem << "' sudah dipakai karakter lain!" << endl;
+        return;
+    }
+
+    // Cek kapasitas slot (Weapon maks 1, Armor maks 2)
+    int countWeapon = 0, countArmor = 0;
+    adrEquip Q = karTarget->firstEquip;
+    adrEquip kandidatGanti = NULL;
+
+    while (Q != NULL) {
+        if (Q->infoEquip.tipe == "Weapon") countWeapon++;
+        if (Q->infoEquip.tipe == "Armor") countArmor++;
+
+        if (Q->infoEquip.tipe == itemTarget->info.tipe && kandidatGanti == NULL) {
+            kandidatGanti = Q;
+        }
+        Q = Q->next;
+    }
+
+    // Jika slot penuh, otomatis lepas item lama yang bertipe sama
+    if ((itemTarget->info.tipe == "Weapon" && countWeapon >= 1) ||
+        (itemTarget->info.tipe == "Armor" && countArmor >= 2)) {
+
+        adrItem itemLamaSLL = findItemByID(L_Inv, kandidatGanti->infoEquip.idItem);
+        if (itemLamaSLL != NULL) {
+            itemLamaSLL->info.isEquipped = false;
+        }
+        cout << "[Info] Slot " << itemTarget->info.tipe << " penuh. Melepas '"
+             << kandidatGanti->infoEquip.namaItem << "'..." << endl;
+        deleteEquipByID(karTarget, kandidatGanti->infoEquip.idItem);
+    }
+
+    // Pasang item baru ke Child MLL & tandai di SLL
+    adrEquip equipBaru = alokasiEquip(itemTarget->info);
+    insertLastEquip(karTarget, equipBaru);
+    itemTarget->info.isEquipped = true;
+
+    string roleLama = karTarget->info.activeRole;
+    updateStatDanRole(karTarget);
+
+    cout << "[Sukses] '" << itemTarget->info.namaItem << "' dipasang ke " << namaKarakter << "!" << endl;
+    if (roleLama != karTarget->info.activeRole) {
+        cout << ">>> PERGANTIAN ROLE: " << namaKarakter << " berubah menjadi ["
+             << karTarget->info.activeRole << "]! <<<" << endl;
+    }
+}
